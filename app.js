@@ -96,9 +96,26 @@
     return best;
   }
   const KANJI = /[㐀-䶿一-鿿豈-﫿々]/;
-  /** ヒントと盤面の語の重なりを返す（めくられていない語が対象）。 */
+  /** ヒントの形の注意（2語以上・文章になっている）を返す。 */
+  function checkClueForm(word) {
+    const reasons = [], w = String(word).trim();
+    if (!w) return reasons;
+    const parts = w.split(/[\s　、,・\/／]+/).filter(Boolean);
+    if (parts.length >= 2) reasons.push(`ヒントが${parts.length}語に分かれています（ヒントは1語だけです）`);
+    if (/[。．.!！?？]/.test(w)) reasons.push("文の記号（。や！など）が含まれています");
+    const core = w.replace(/[。．.!！?？]+$/, "");
+    if (core.length >= 4 && /(です|ます|でした|ました|である|だった|する|した|して|いる|ある|ない|たい|れる|られる)$/.test(core)) {
+      reasons.push("文章のような形になっています（ヒントは1語だけです）");
+    } else if (!["ありがとう", "こんにちは", "こんばんは", "さようなら"].includes(core) && /.{2,}(は|が|を|に|の|へ|と|も).{2,}/.test(core)) {
+      reasons.push("文章のような形になっています（助詞でつながっています）");
+    }
+    return reasons;
+  }
+  /** ヒントの注意を返す（形の注意＋盤面の語との重なり。めくられていない語が対象）。 */
   function checkClue(word, s = state) {
     const warnings = [], c = norm(word);
+    const form = checkClueForm(word);
+    if (form.length) warnings.push({ word: String(word), index: -1, reasons: form });
     s.words.forEach((w, i) => {
       if (s.revealed[i]) return;
       const reasons = [];
@@ -484,7 +501,7 @@
         "kotobaSpy.setView('spy'|'op') : ローカルで見え方を切り替える",
         "kotobaSpy.setRole(team, role) : オンラインで 'red'|'blue' と 'spy'|'op' を選ぶ",
         "kotobaSpy.clue(word, number, {force}) : ヒントを出す。重なりがあると {needConfirm, warnings} が返る。force:true で出す",
-        "kotobaSpy.checkClue(word) : 重なりだけ調べる",
+        "kotobaSpy.checkClue(word) : 重なりと形（2語以上・文章）を調べる",
         "kotobaSpy.guess(wordOrIndex) / endTurn() / newGame(words?)",
         "kotobaSpy.addDeck(name, words) / decks() / setDecks(names)",
       ].join("\n");
