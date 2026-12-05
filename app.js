@@ -46,7 +46,7 @@
     if (window.ONLY_DECK) return [window.ONLY_DECK]; // 専用モード（例：ポケモンだけ）
     const ex = window.EXCLUDE_DECKS || [];   // ポケモン以外のモードではポケモンのお題を使わない
     try { const u = JSON.parse(localStorage.getItem(LS.use)); if (Array.isArray(u)) { const v = u.filter((n) => !ex.includes(n)); if (v.length) return v; } } catch {}
-    return ["標準"];
+    return ["標準", "ゆるい生活"];
   }
   function wordPool() {
     const decks = allDecks(), set = new Set();
