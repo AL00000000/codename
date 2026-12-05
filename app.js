@@ -41,6 +41,7 @@
     return d;
   }
   function usedDeckNames() {
+    if (window.ONLY_DECK) return [window.ONLY_DECK]; // 専用モード（例：ポケモンだけ）
     try { const u = JSON.parse(localStorage.getItem(LS.use)); if (Array.isArray(u) && u.length) return u; } catch {}
     return ["標準"];
   }
@@ -444,8 +445,9 @@
   // ---------- お題ダイアログ ----------
   function renderDecks() {
     const decks = allDecks(), use = new Set(usedDeckNames()), custom = customDecks();
-    $("#deckList").innerHTML = Object.entries(decks).map(([n, ws]) =>
-      `<label><input type="checkbox" data-deck="${esc(n)}" ${use.has(n) ? "checked" : ""}> ${esc(n)}（${ws.length}語）` +
+    const entries = window.ONLY_DECK ? Object.entries(decks).filter(([n]) => n === window.ONLY_DECK) : Object.entries(decks);
+    $("#deckList").innerHTML = entries.map(([n, ws]) =>
+      `<label><input type="checkbox" data-deck="${esc(n)}" ${use.has(n) ? "checked" : ""} ${window.ONLY_DECK ? "disabled" : ""}> ${esc(n)}（${ws.length}語）` +
       (custom[n] ? ` <button class="del" data-del="${esc(n)}">削除</button>` : "") + `</label>`).join("") +
       `<p class="hint">いま使う語の数：${wordPool().length}語（25語以上必要）</p>`;
     $("#deckList").querySelectorAll("[data-deck]").forEach((cb) => cb.onchange = () => {
