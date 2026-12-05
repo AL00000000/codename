@@ -210,3 +210,7 @@ body.timeup .team-panel.active { animation: softglow 2.4s ease-in-out infinite; 
 .card.revealed { cursor: default; }
 .card.marked { outline: 4px dashed #ffd84a; outline-offset: -4px; }
 .card.marked::before { content: "★"; position: absolute; top: 4px; left: 7px; color: #e0a800; font-size: 16px; line-height: 1; text-shadow: 0 1px 0 #fff; }
+
+.mode-link { text-align: center; margin: -4px 0 10px; font-size: 14px; }
+.mode-link a { color: #ffd84a; }
+#lobby.invite .mode-link { display: none; }

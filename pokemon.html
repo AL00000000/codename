@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>コードネーム｜ポケモンお題</title>
-<link rel="stylesheet" href="style.css?v=20261206h">
+<link rel="stylesheet" href="style.css?v=20261206i">
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 </head>
@@ -15,6 +15,7 @@
   <div class="lobby-card">
     <h1>コードネーム</h1>
     <p class="sub">ポケモンのお題だけのモードです。ヒント1語と数字で、味方のことばだけを当てるチーム戦</p>
+    <p class="mode-link"><a href="./">ポケモン以外のお題で遊ぶ →</a></p>
     <label>名前 <input id="nameInput" maxlength="12" placeholder="なまえ"></label>
     <div class="lobby-buttons">
       <button id="btnCreate" class="big green">部屋を作る</button>
@@ -152,8 +153,8 @@
 <div id="clueFlash" class="clue-flash" aria-live="polite"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="words.js?v=20261206h"></script>
+<script src="words.js?v=20261206i"></script>
 <script>window.ONLY_DECK = "ポケモン";</script>
-<script src="app.js?v=20261206h"></script>
+<script src="app.js?v=20261206i"></script>
 </body>
 </html>

@@ -44,7 +44,8 @@
   }
   function usedDeckNames() {
     if (window.ONLY_DECK) return [window.ONLY_DECK]; // 専用モード（例：ポケモンだけ）
-    try { const u = JSON.parse(localStorage.getItem(LS.use)); if (Array.isArray(u) && u.length) return u; } catch {}
+    const ex = window.EXCLUDE_DECKS || [];   // ポケモン以外のモードではポケモンのお題を使わない
+    try { const u = JSON.parse(localStorage.getItem(LS.use)); if (Array.isArray(u)) { const v = u.filter((n) => !ex.includes(n)); if (v.length) return v; } } catch {}
     return ["標準"];
   }
   function wordPool() {
@@ -842,7 +843,7 @@
   // ---------- お題ダイアログ ----------
   function renderDecks() {
     const decks = allDecks(), use = new Set(usedDeckNames()), custom = customDecks();
-    const entries = window.ONLY_DECK ? Object.entries(decks).filter(([n]) => n === window.ONLY_DECK) : Object.entries(decks);
+    const entries = window.ONLY_DECK ? Object.entries(decks).filter(([n]) => n === window.ONLY_DECK) : Object.entries(decks).filter(([n]) => !(window.EXCLUDE_DECKS || []).includes(n));
     $("#deckList").innerHTML = entries.map(([n, ws]) =>
       `<label><input type="checkbox" data-deck="${esc(n)}" ${use.has(n) ? "checked" : ""} ${window.ONLY_DECK ? "disabled" : ""}> ${esc(n)}（${ws.length}語）` +
       (custom[n] ? ` <button class="del" data-del="${esc(n)}">削除</button>` : "") + `</label>`).join("") +
