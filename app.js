@@ -234,7 +234,7 @@
   // 公開 MQTT ブローカー（WebSocket/443番台）経由でホストとやり取りする。
   const RELAY_URL = "wss://broker.emqx.io:8084/mqtt";
   const P2P_WAIT_MS = 5000, RELAY_WAIT_MS = 9000;
-  const relayTopic = (code) => "kotobaspy-v1/" + code;
+  const relayTopic = (code) => "codename-v1/" + code;
   let relay = null;
   function relayConnect(will) {
     if (!window.mqtt) return null;
