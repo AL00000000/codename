@@ -403,7 +403,11 @@
       const k = s.kinds[i], rev = s.revealed[i];
       d.className = "card k-" + (rev || spy ? k : "hidden") + (rev ? " revealed" : "") + (spy && !rev ? " spy" : "") + (canGuess && !rev ? " clickable" : "");
       if (rev && i === s.lastIndex && lastRevealed !== s.seq) d.classList.add("hit");
-      d.querySelector(".word").textContent = s.words[i];
+      const wEl = d.querySelector(".word"), len = [...s.words[i]].length;
+      // 4文字までは1行、5文字以上は真ん中で改行して2行にし、その幅で大きさを決める（長さによる大きさの差を小さくする）
+      const half = Math.ceil(len / 2), chars = [...s.words[i]];
+      wEl.textContent = len <= 4 ? s.words[i] : chars.slice(0, half).join("") + "\n" + chars.slice(half).join("");
+      wEl.style.setProperty("--n", Math.max(3, len <= 4 ? len : half));
       d.dataset.index = i; d.dataset.word = s.words[i];
       d.dataset.state = rev ? "revealed:" + k : spy ? "hidden:" + k : "hidden";
       d.setAttribute("aria-label", `${i + 1}番 ${s.words[i]}` + (rev ? `（めくり済み・${KIND_JA[k]}）` : spy ? `（${KIND_JA[k]}）` : ""));
@@ -560,15 +564,16 @@
   $("#nameInput").value = localStorage.getItem(LS.name) || "";
   const qr = new URLSearchParams(location.search).get("r");
   if (qr) {
-    // 招待URLから来た人：コード入力は見せず、名前＋「部屋に入る」だけで入れる
+    // 招待URLから来た人：ロビーを通さず、そのまま部屋に入る（名前は前回のもの。初めてのときだけ聞く）
     $("#joinCode").value = qr;
-    document.querySelector(".join-row").classList.add("hidden");
-    const b = $("#btnJoinUrl");
-    b.classList.remove("hidden");
-    b.onclick = () => startClient(qr);
-    $("#nameInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) startClient(qr); });
-    lobbyMsg("招待された部屋に入ります。名前を入れて「部屋に入る」を押してください");
-    $("#nameInput").focus();
+    let nm = (localStorage.getItem(LS.name) || "").trim();
+    if (!nm) nm = (prompt("名前を入れてください（12文字まで）", "") || "").trim() || "ゲスト" + Math.floor(Math.random() * 90 + 10);
+    $("#nameInput").value = nm.slice(0, 12);
+    $("#lobby").classList.add("invite");
+    const back = document.createElement("a");
+    back.href = location.pathname; back.className = "invite-back"; back.textContent = "最初の画面に戻る";
+    $("#lobbyMsg").after(back);
+    startClient(qr);
   }
 
   // ---------- AI から操作するための口 ----------
