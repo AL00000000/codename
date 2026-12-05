@@ -16,7 +16,7 @@
     <p class="sub">ヒント1語と数字で、味方のことばだけを当てるチーム戦</p>
     <label>名前 <input id="nameInput" maxlength="12" placeholder="なまえ"></label>
     <div class="lobby-buttons">
-      <button id="btnCreate" class="big red">部屋を作る</button>
+      <button id="btnCreate" class="big green">部屋を作る</button>
       <div class="join-row">
         <input id="joinCode" maxlength="6" placeholder="部屋コード">
         <button id="btnJoin" class="big blue">入る</button>
@@ -40,32 +40,6 @@
   </header>
 
   <div class="layout">
-    <aside class="team-panel red" id="panelRed">
-      <div class="team-count" id="countRed">9</div>
-      <div class="team-name">赤チーム</div>
-      <div class="role-block">
-        <div class="role-title">回答者</div>
-        <div class="members" id="redOps"></div>
-        <button class="join-btn" data-team="red" data-role="op">回答者になる</button>
-      </div>
-      <div class="role-block">
-        <div class="role-title">出題者</div>
-        <div class="members" id="redSpy"></div>
-        <button class="join-btn" data-team="red" data-role="spy">出題者になる</button>
-      </div>
-    </aside>
-
-    <main class="center">
-      <div id="status" class="status"></div>
-      <div id="board" class="board" role="grid" aria-label="盤面"></div>
-      <div id="clueArea" class="clue-area"></div>
-      <div id="localView" class="local-view hidden">
-        見え方：
-        <button data-view="op" class="view-btn">回答者</button>
-        <button data-view="spy" class="view-btn">出題者（色が見える）</button>
-      </div>
-    </main>
-
     <aside class="team-panel blue" id="panelBlue">
       <div class="team-count" id="countBlue">8</div>
       <div class="team-name">青チーム</div>
@@ -81,6 +55,32 @@
       </div>
       <div class="log-title">記録</div>
       <ol id="log" class="log"></ol>
+    </aside>
+
+    <main class="center">
+      <div id="status" class="status"></div>
+      <div id="board" class="board" role="grid" aria-label="盤面"></div>
+      <div id="clueArea" class="clue-area"></div>
+      <div id="localView" class="local-view hidden">
+        見え方：
+        <button data-view="op" class="view-btn">回答者</button>
+        <button data-view="spy" class="view-btn">出題者（色が見える）</button>
+      </div>
+    </main>
+
+    <aside class="team-panel red" id="panelRed">
+      <div class="team-count" id="countRed">9</div>
+      <div class="team-name">赤チーム</div>
+      <div class="role-block">
+        <div class="role-title">回答者</div>
+        <div class="members" id="redOps"></div>
+        <button class="join-btn" data-team="red" data-role="op">回答者になる</button>
+      </div>
+      <div class="role-block">
+        <div class="role-title">出題者</div>
+        <div class="members" id="redSpy"></div>
+        <button class="join-btn" data-team="red" data-role="spy">出題者になる</button>
+      </div>
     </aside>
   </div>
 </section>
