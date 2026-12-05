@@ -52,6 +52,7 @@
     return [...set];
   }
   function addDeck(name, words) {
+    dictCache = null;
     const list = Array.isArray(words) ? splitWords(words.join("\n")) : splitWords(words);
     if (!name) throw new Error("お題の名前がありません");
     if (window.BUILTIN_DECKS[name]) throw new Error("その名前は標準のお題と同じです");
@@ -72,7 +73,7 @@
     return {
       words: pool.slice(0, 25), kinds, revealed: Array(25).fill(false),
       first, turn: first, phase: "clue", clue: null, guessesLeft: 0,
-      log: [], winner: null, players: players || {}, seq: 0,
+      log: [], winner: null, players: players || {}, seq: 0, askClue: null,
       timeLimit: savedTimeLimit(), phaseAt: Date.now(),
     };
   }
@@ -99,12 +100,37 @@
     return best;
   }
   const KANJI = /[㐀-䶿一-鿿豈-﫿々]/;
+  const splitClueParts = (w) => String(w).trim().split(/[\s　、,，・\/／+＋&＆]+/).filter(Boolean);
+  // つなげた2語の判定に使う辞書：お題の語すべて＋色の名前（「あかあお」のような色の組み合わせを拾うため）
+  const BASIC_WORDS = "あか あお しろ くろ きいろ みどり むらさき ちゃいろ はいいろ ぴんく おれんじ 赤 青 白 黒 黄色 緑 紫 茶色 灰色 金 銀 れっど ぶるー";
+  let dictCache = null;
+  function clueDict() {
+    if (dictCache) return dictCache;
+    const set = new Set(splitWords(BASIC_WORDS).map(norm));
+    Object.values(allDecks()).forEach((ws) => ws.forEach((x) => set.add(norm(x))));
+    return (dictCache = set);
+  }
+  /** 区切りなしで2語をつないだヒント（例：あかあお）なら [前, 後] を返す。ヒント自体が辞書にある語なら null */
+  function joinedWords(word) {
+    const d = clueDict(), c = norm(word), ch = [...c];
+    if (ch.length < 3 || d.has(c)) return null;
+    const ok = (p) => ([...p].length >= 2 || KANJI.test(p)) && d.has(p);
+    for (let i = 1; i < ch.length; i++) {
+      const a = ch.slice(0, i).join(""), b = ch.slice(i).join("");
+      if (ok(a) && ok(b)) return [a, b];
+    }
+    return null;
+  }
   /** ヒントの形の注意（2語以上・文章になっている）を返す。 */
   function checkClueForm(word) {
     const reasons = [], w = String(word).trim();
     if (!w) return reasons;
-    const parts = w.split(/[\s　、,・\/／]+/).filter(Boolean);
+    const parts = splitClueParts(w);
     if (parts.length >= 2) reasons.push(`ヒントが${parts.length}語に分かれています（ヒントは1語だけです）`);
+    else {
+      const j = joinedWords(w);
+      if (j) reasons.push(`「${j[0]}」と「${j[1]}」の2語をつなげた形に見えます（ヒントは1語だけです）`);
+    }
     if (/[。．.!！?？]/.test(w)) reasons.push("文の記号（。や！など）が含まれています");
     const core = w.replace(/[。．.!！?？]+$/, "");
     if (core.length >= 4 && /(です|ます|でした|ました|である|だった|する|した|して|いる|ある|ない|たい|れる|られる)$/.test(core)) {
@@ -165,15 +191,34 @@
         const word = String(a.word || "").trim();
         const n = Number(a.number);
         if (!word) return err("ヒントが空です");
+        if (splitClueParts(word).length >= 2) return err("ヒントは1語だけです（空白や「、」で区切った2語以上は出せません）");
         if (!(Number.isInteger(n) && n >= 0 && n <= 9) && a.number !== "∞") return err("数字は0〜9か∞です");
         const warnings = checkClue(word, s);
-        if (warnings.length && !a.force) return { ok: false, needConfirm: true, warnings };
         const num = a.number === "∞" ? "∞" : n;
-        s.clue = { word, number: num, team: s.turn, warned: warnings.length > 0 };
-        s.guessesLeft = num === "∞" || num === 0 ? 99 : num + 1;
-        s.phase = "guess"; s.phaseAt = Date.now();
-        s.log.push({ t: "clue", team: s.turn, word, number: num, warned: warnings.length > 0 });
+        if (warnings.length && a.ask) {
+          // 注意が出たヒントを相手チームの出題者に見せて、出してよいか決めてもらう
+          s.askClue = { word, number: num, team: s.turn, by: pid, warnings: warnings.map((w) => ({ word: w.word, index: w.index, reasons: w.reasons })) };
+          return { ok: true, asked: true };
+        }
+        if (warnings.length && !a.force) return { ok: false, needConfirm: true, warnings };
+        giveClue(s, word, num, warnings.length > 0);
         return { ok: true, warnings };
+      }
+      case "judgeClue": {
+        const q = s.askClue;
+        if (!q || s.phase !== "clue" || s.winner) return err("確認待ちのヒントはありません");
+        const p = s.players[pid];
+        if (mode !== "local" && !(p && p.role === "spy" && p.team === other(q.team))) return err(`確認できるのは${TEAM_JA[other(q.team)]}チームの出題者です`);
+        s.askClue = null;
+        s.log.push({ t: "judge", team: other(q.team), word: q.word, ok: !!a.ok });
+        if (a.ok) giveClue(s, q.word, q.number, true);
+        return { ok: true };
+      }
+      case "cancelAsk": {
+        if (!s.askClue) return err("確認待ちのヒントはありません");
+        if (!canAct(s, pid, "clue")) return err("取り下げられるのはヒントを出した側の出題者です");
+        s.askClue = null;
+        return { ok: true };
       }
       case "guess": {
         if (s.winner) return err("ゲームは終わっています");
@@ -216,7 +261,14 @@
       default: return err("知らない操作です: " + a.type);
     }
   }
-  function switchTurn(s) { s.turn = other(s.turn); s.phase = "clue"; s.clue = null; s.guessesLeft = 0; s.phaseAt = Date.now(); }
+  function giveClue(s, word, num, warned) {
+    s.askClue = null;
+    s.clue = { word, number: num, team: s.turn, warned };
+    s.guessesLeft = num === "∞" || num === 0 ? 99 : num + 1;
+    s.phase = "guess"; s.phaseAt = Date.now();
+    s.log.push({ t: "clue", team: s.turn, word, number: num, warned });
+  }
+  function switchTurn(s) { s.askClue = null; s.turn = other(s.turn); s.phase = "clue"; s.clue = null; s.guessesLeft = 0; s.phaseAt = Date.now(); }
   function savedTimeLimit() { const v = Number(localStorage.getItem("cname_timer")); return Number.isInteger(v) && v > 0 ? v : 0; }
   function finish(s, winner, reason) { s.winner = winner; s.phase = "over"; s.log.push({ t: "win", team: winner, reason }); }
 
@@ -225,7 +277,8 @@
     if (!state) return { ok: false, error: "ゲームが始まっていません" };
     if (mode === "client") {
       // 注意判定だけは手元で先にやる（はいを押したら force 付きで送る）
-      if (a.type === "clue" && !a.force) {
+      if (a.type === "clue" && splitClueParts(a.word || "").length >= 2) return { ok: false, error: "ヒントは1語だけです（空白や「、」で区切った2語以上は出せません）" };
+      if (a.type === "clue" && !a.force && !a.ask) {
         const w = checkClue(a.word);
         if (w.length) return { ok: false, needConfirm: true, warnings: w };
       }
@@ -516,6 +569,16 @@
     const clueCount = s.log.filter((e) => e.t === "clue").length;
     if (seenClues !== null && clueCount > seenClues && s.clue) announceClue(s.clue);
     seenClues = clueCount;
+    // 確認を頼まれた相手の出題者には音で知らせる。結果はヒントを出した側に知らせる
+    const askKey = s.askClue ? s.askClue.word + "|" + s.askClue.team : "";
+    if (seenAsk !== null && askKey && askKey !== seenAsk && mode !== "local" && m.role === "spy" && m.team === other(s.askClue.team)) { chime(); toast("相手のヒントの確認をお願いされました"); }
+    seenAsk = askKey;
+    const judges = s.log.filter((e) => e.t === "judge");
+    if (seenJudges !== null && judges.length > seenJudges) {
+      const j = judges[judges.length - 1];
+      if (mode !== "local" && m.team === other(j.team)) toast(j.ok ? `「${j.word}」は認められました` : `「${j.word}」は認められませんでした。別のヒントにしてください`);
+    }
+    seenJudges = judges.length;
     // 回答でカードがめくられたら、当たり/はずれ/暗殺者の効果音（最初の表示では鳴らさない）
     const guesses = s.log.filter((e) => e.t === "guess");
     if (seenGuesses !== null && guesses.length > seenGuesses) {
@@ -571,7 +634,7 @@
       });
     } catch {}
   }
-  let seenGuesses = null;
+  let seenGuesses = null, seenAsk = null, seenJudges = null;
   /** 当たり＝明るい上がり3音、はずれ＝低い下がり2音、暗殺者＝低いブザー */
   function guessSound(kind) {
     if (localStorage.getItem("cname_mute") === "1") return;
@@ -627,6 +690,19 @@
       if (mode !== "client") { const b = btn("もう一度", "red", () => act({ type: "newGame" })); area.appendChild(b); }
       return;
     }
+    if (s.askClue && s.phase === "clue") {
+      const q = s.askClue, judge = mode === "local" || (m.role === "spy" && m.team === other(q.team));
+      if (judge) {
+        area.innerHTML = `<div class="ask-box"><div>${TEAM_JA[q.team]}チームのヒント <b class="clue-show">${esc(q.word)}<small>× ${esc(q.number)}</small></b> に注意が出ています。出してよいですか？</div>
+          <ul>${q.warnings.map((w) => `<li>${w.index === -1 ? "" : `<b>${esc(w.word)}</b>：`}${w.reasons.map(esc).join("、")}</li>`).join("")}</ul></div>`;
+        area.firstChild.appendChild(btn("認める", "green", () => report(act({ type: "judgeClue", ok: true }))));
+        area.firstChild.appendChild(btn("認めない", "gray", () => report(act({ type: "judgeClue", ok: false }))));
+      } else if (canClue) {
+        area.innerHTML = `<span>「${esc(q.word)}」を${TEAM_JA[other(q.team)]}チームの出題者が確認しています…</span>`;
+        area.appendChild(btn("取り下げて直す", "gray", () => report(act({ type: "cancelAsk" }))));
+      } else area.innerHTML = `<span>ヒントを${TEAM_JA[other(q.team)]}チームの出題者が確認しています…</span>`;
+      return;
+    }
     if (canClue) {
       area.innerHTML = `<input id="clueWord" placeholder="ヒント（1語）" maxlength="20" aria-label="ヒント">
         <select id="clueNum" aria-label="数字">${["0","1","2","3","4","5","6","7","8","9","∞"].map((n) => `<option ${n === "1" ? "selected" : ""}>${n}</option>`).join("")}</select>`;
@@ -651,6 +727,7 @@
     const ol = $("#log");
     ol.innerHTML = s.log.map((e) => {
       const tc = "t-" + e.team;
+      if (e.t === "judge") return `<li class="${tc}">${TEAM_JA[e.team]}の出題者が「${esc(e.word)}」を${e.ok ? "認めました" : "認めませんでした"}</li>`;
       if (e.t === "clue") return `<li class="${tc}">${TEAM_JA[e.team]}のヒント：<b>${esc(e.word)}</b> × ${e.number}${e.warned ? " ⚠" : ""}</li>`;
       if (e.t === "guess") return `<li class="${tc}">${TEAM_JA[e.team]}が「${esc(e.word)}」→ ${KIND_JA[e.kind]}</li>`;
       if (e.t === "end") return `<li class="${tc}">${TEAM_JA[e.team]}が手番を終えた</li>`;
@@ -679,12 +756,22 @@
   function showWarn(a, warnings) {
     pendingClue = a;
     $("#warnList").innerHTML = warnings.map((w) => `<li><b>${esc(w.word)}</b>：${w.reasons.map(esc).join("、")}</li>`).join("");
+    // オンラインで相手チームの出題者がいるときは、自分で出さずに相手に確認してもらう
+    const judge = mode !== "local" && Object.values(state.players).some((p) => p.role === "spy" && p.team === other(state.turn) && p.online !== false);
+    $("#warnYes").classList.toggle("hidden", judge);
+    $("#warnAsk").classList.toggle("hidden", !judge);
+    $("#warnQ").textContent = judge ? `${TEAM_JA[other(state.turn)]}チームの出題者にだけ見せて、出してよいか確認してもらいますか？` : "このまま出しますか？";
     $("#warnModal").classList.remove("hidden");
-    $("#warnYes").focus();
+    (judge ? $("#warnAsk") : $("#warnYes")).focus();
   }
   $("#warnYes").onclick = () => {
     $("#warnModal").classList.add("hidden");
     if (pendingClue) report(act({ ...pendingClue, force: true }));
+    pendingClue = null;
+  };
+  $("#warnAsk").onclick = () => {
+    $("#warnModal").classList.add("hidden");
+    if (pendingClue) { const r = report(act({ ...pendingClue, ask: true })); if (r && r.ok) toast("相手の出題者に確認をお願いしました"); }
     pendingClue = null;
   };
   $("#warnNo").onclick = () => { $("#warnModal").classList.add("hidden"); pendingClue = null; $("#clueWord")?.focus(); };

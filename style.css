@@ -198,3 +198,9 @@ body.timeup .team-panel.active { animation: softglow 2.4s ease-in-out infinite; 
   75% { opacity: 1; }
   100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
 }
+
+/* 相手の出題者へのヒント確認 */
+.ask-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; text-align: center; }
+.ask-box > div { flex-basis: 100%; }
+.ask-box ul { margin: 0; padding-left: 1.2em; text-align: left; font-size: 14px; flex-basis: 100%; }
+.ask-box .clue-show { font-size: 20px; }
