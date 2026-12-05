@@ -22,6 +22,7 @@
   let roomCode = "";
   let pendingClue = null;   // 注意ダイアログ待ちのヒント
   let lastRevealed = -1;
+  let clockOffset = 0;      // 参加者の時計 - ホストの時計（ミリ秒）
 
   // ---------- お題 ----------
   function splitWords(text) {
@@ -72,6 +73,7 @@
       words: pool.slice(0, 25), kinds, revealed: Array(25).fill(false),
       first, turn: first, phase: "clue", clue: null, guessesLeft: 0,
       log: [], winner: null, players: players || {}, seq: 0,
+      timeLimit: savedTimeLimit(), phaseAt: Date.now(),
     };
   }
   const other = (t) => (t === "red" ? "blue" : "red");
@@ -169,7 +171,7 @@
         const num = a.number === "∞" ? "∞" : n;
         s.clue = { word, number: num, team: s.turn, warned: warnings.length > 0 };
         s.guessesLeft = num === "∞" || num === 0 ? 99 : num + 1;
-        s.phase = "guess";
+        s.phase = "guess"; s.phaseAt = Date.now();
         s.log.push({ t: "clue", team: s.turn, word, number: num, warned: warnings.length > 0 });
         return { ok: true, warnings };
       }
@@ -198,15 +200,24 @@
         switchTurn(s);
         return { ok: true };
       }
+      case "setTimer": {
+        const sec = Number(a.seconds);
+        if (!(Number.isInteger(sec) && sec >= 0 && sec <= 3600)) return err("制限時間は0〜3600秒です");
+        s.timeLimit = sec; s.phaseAt = Date.now();
+        localStorage.setItem("cname_timer", String(sec));
+        return { ok: true };
+      }
       case "newGame": {
         const g = makeGame(s.players, a.words);
+        g.timeLimit = s.timeLimit || 0;
         Object.assign(s, g);
         return { ok: true };
       }
       default: return err("知らない操作です: " + a.type);
     }
   }
-  function switchTurn(s) { s.turn = other(s.turn); s.phase = "clue"; s.clue = null; s.guessesLeft = 0; }
+  function switchTurn(s) { s.turn = other(s.turn); s.phase = "clue"; s.clue = null; s.guessesLeft = 0; s.phaseAt = Date.now(); }
+  function savedTimeLimit() { const v = Number(localStorage.getItem("cname_timer")); return Number.isInteger(v) && v > 0 ? v : 0; }
   function finish(s, winner, reason) { s.winner = winner; s.phase = "over"; s.log.push({ t: "win", team: winner, reason }); }
 
   /** 操作を実行。ホスト/ローカルは即実行、クライアントはホストへ送る。 */
@@ -225,7 +236,7 @@
     if (r.ok) commit();
     return r;
   }
-  function commit() { state.seq++; broadcast(); render(); }
+  function commit() { state.seq++; state.sentAt = Date.now(); broadcast(); render(); }
   function broadcast() { if (mode === "host") conns.forEach((c) => c.open && c.send({ type: "state", state })); }
 
   // ---------- 通信 ----------
@@ -347,7 +358,7 @@
       }
       commit();
     } else if (m.type === "action") {
-      if (m.action && m.action.type === "newGame") return; // 新しいゲームはホストだけ
+      if (m.action && (m.action.type === "newGame" || m.action.type === "setTimer")) return; // 新しいゲームと制限時間はホストだけ
       const r = applyAction(state, m.action || {}, c._pid);
       if (r.ok) commit(); else c.send({ type: "error", error: r.error || "注意があります" });
     }
@@ -366,6 +377,7 @@
       if (m.type === "state") {
         // 中継では最初に返事が来た経路で送る
         if (via === "relay" && !hostConn) hostConn = path === "pjs" ? { send: (x) => pjsSend(peer, hostId, { ...x, pid: myPid }) } : { send: (x) => relay.publish(T + "/up", JSON.stringify({ ...x, pid: myPid })) };
+        if (m.state.sentAt) clockOffset = Date.now() - m.state.sentAt;
         const first = !state; state = m.state; if (first) enterGame(); else render();
       } else if (m.type === "error") toast(m.error);
       else if (m.type === "bye") toast("ホストとの接続が切れました");
@@ -426,6 +438,7 @@
     $("#localView").classList.toggle("hidden", mode !== "local");
     document.querySelectorAll(".join-btn").forEach((b) => b.classList.toggle("hidden", mode === "local"));
     $("#btnNew").classList.toggle("hidden", mode === "client");
+    $("#timerSel").classList.toggle("hidden", mode === "client");
     $("#btnRename").classList.toggle("hidden", mode === "local");
     if (mode !== "local") {
       const url = location.origin + location.pathname + "?r=" + roomCode;
@@ -452,10 +465,10 @@
       board.innerHTML = "";
       for (let i = 0; i < 25; i++) {
         const d = document.createElement("div");
-        d.className = "card"; d.setAttribute("role", "button"); d.tabIndex = 0;
-        d.innerHTML = '<span class="word"></span>';
-        d.addEventListener("click", () => onCardClick(i));
-        d.addEventListener("keydown", (e) => { if (e.key === "Enter") onCardClick(i); });
+        // 回答はカード右上のボタンだけ（カードの他の場所は押しても何も起きない）
+        d.className = "card"; d.setAttribute("role", "gridcell");
+        d.innerHTML = '<span class="word"></span><button class="pick" type="button">選ぶ</button>';
+        d.querySelector(".pick").addEventListener("click", (e) => { e.stopPropagation(); onCardClick(i); });
         board.appendChild(d);
       }
     }
@@ -464,16 +477,19 @@
       const k = s.kinds[i], rev = s.revealed[i];
       d.className = "card k-" + (rev || spy ? k : "hidden") + (rev ? " revealed" : "") + (spy && !rev ? " spy" : "") + (canGuess && !rev ? " clickable" : "");
       if (rev && i === s.lastIndex && lastRevealed !== s.seq) d.classList.add("hit");
-      const wEl = d.querySelector(".word"), len = [...s.words[i]].length;
-      // 4文字までは1行、5文字以上は真ん中で改行して2行にし、その幅で大きさを決める（長さによる大きさの差を小さくする）
-      const half = Math.ceil(len / 2), chars = [...s.words[i]];
-      wEl.textContent = len <= 4 ? s.words[i] : chars.slice(0, half).join("") + "\n" + chars.slice(half).join("");
-      wEl.style.setProperty("--n", Math.max(3, len <= 4 ? len : half));
+      // ことばは横1行。大きさはカード幅÷文字数（--n）で決め、それでもはみ出す語は fitWords で縮める
+      const wEl = d.querySelector(".word");
+      wEl.textContent = s.words[i];
+      wEl.style.setProperty("--n", Math.max(3, [...s.words[i]].length));
       d.dataset.index = i; d.dataset.word = s.words[i];
       d.dataset.state = rev ? "revealed:" + k : spy ? "hidden:" + k : "hidden";
       d.setAttribute("aria-label", `${i + 1}番 ${s.words[i]}` + (rev ? `（めくり済み・${KIND_JA[k]}）` : spy ? `（${KIND_JA[k]}）` : ""));
+      const pick = d.querySelector(".pick");
+      pick.hidden = !(canGuess && !rev);
+      pick.setAttribute("aria-label", `「${s.words[i]}」を選ぶ`);
     });
     lastRevealed = s.seq;
+    fitWords();
     // チーム
     $("#countRed").textContent = remaining(s, "red");
     $("#countBlue").textContent = remaining(s, "blue");
@@ -495,10 +511,109 @@
     else if (s.phase === "clue") st.textContent = `${TEAM_JA[s.turn]}チームの出題者がヒントを考えています`;
     else st.textContent = `${TEAM_JA[s.turn]}チームの回答者が選んでいます（あと${s.guessesLeft >= 99 ? "何回でも" : s.guessesLeft + "回"}）`;
     st.style.color = s.winner ? "#ffd84a" : s.turn === "red" ? "#ffb3ab" : "#b7d3ff";
+    renderTimer();
+    // ヒントが新しく出たら、音を鳴らして画面中央に一瞬大きく出す（最初の表示では鳴らさない）
+    const clueCount = s.log.filter((e) => e.t === "clue").length;
+    if (seenClues !== null && clueCount > seenClues && s.clue) announceClue(s.clue);
+    seenClues = clueCount;
+    // 回答でカードがめくられたら、当たり/はずれ/暗殺者の効果音（最初の表示では鳴らさない）
+    const guesses = s.log.filter((e) => e.t === "guess");
+    if (seenGuesses !== null && guesses.length > seenGuesses) {
+      const g = guesses[guesses.length - 1];
+      guessSound(g.kind === "assassin" ? "assassin" : g.kind === g.team ? "hit" : "miss");
+    }
+    seenGuesses = guesses.length;
     renderClueArea(s, m);
     renderLog(s);
     document.querySelectorAll(".view-btn").forEach((b) => b.classList.toggle("on", b.dataset.view === localView));
   }
+
+  /** カードのことばを折り返さず横1行に収める（はみ出す語だけ文字を小さくする） */
+  function fitWords() {
+    document.querySelectorAll("#board .card .word").forEach((w) => {
+      w.style.fontSize = "";
+      const avail = w.parentElement.clientWidth - 10;
+      if (w.scrollWidth > avail && avail > 0) {
+        const base = parseFloat(getComputedStyle(w).fontSize);
+        w.style.fontSize = Math.max(8, Math.floor(base * avail / w.scrollWidth)) + "px";
+      }
+    });
+  }
+  window.addEventListener("resize", fitWords);
+
+  /** 残り秒数（制限なし・終局なら null）。時間切れでも進行は止めない */
+  function timeLeft(s = state) {
+    if (!s || !s.timeLimit || s.winner || !s.phaseAt) return null;
+    return s.timeLimit - (Date.now() - clockOffset - s.phaseAt) / 1000;
+  }
+  let seenClues = null;
+  let audioCtx = null;
+  // ブラウザは操作のあとでないと音を出せないので、最初のクリックで音の準備をしておく
+  const unlockAudio = () => {
+    try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
+  };
+  document.addEventListener("pointerdown", unlockAudio);
+  document.addEventListener("keydown", unlockAudio);
+  /** 「ピロン」と2音のやわらかいチャイム */
+  function chime() {
+    if (localStorage.getItem("cname_mute") === "1") return;
+    try {
+      unlockAudio();
+      const ctx = audioCtx, t0 = ctx.currentTime;
+      [[880, 0], [1318.5, 0.13]].forEach(([f, dt]) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "sine"; o.frequency.value = f;
+        g.gain.setValueAtTime(0, t0 + dt);
+        g.gain.linearRampToValueAtTime(0.22, t0 + dt + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + dt + 0.6);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t0 + dt); o.stop(t0 + dt + 0.65);
+      });
+    } catch {}
+  }
+  let seenGuesses = null;
+  /** 当たり＝明るい上がり3音、はずれ＝低い下がり2音、暗殺者＝低いブザー */
+  function guessSound(kind) {
+    if (localStorage.getItem("cname_mute") === "1") return;
+    try {
+      unlockAudio();
+      const ctx = audioCtx, t0 = ctx.currentTime;
+      const notes = kind === "hit" ? [[784, 0, "triangle", 0.25], [988, 0.09, "triangle", 0.25], [1319, 0.18, "triangle", 0.4]]
+        : kind === "miss" ? [[392, 0, "square", 0.22], [262, 0.16, "square", 0.4]]
+        : [[110, 0, "sawtooth", 0.9], [116, 0, "sawtooth", 0.9]];
+      notes.forEach(([f, dt, type, len]) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = type; o.frequency.value = f;
+        const vol = type === "triangle" ? 0.25 : 0.09;
+        g.gain.setValueAtTime(0, t0 + dt);
+        g.gain.linearRampToValueAtTime(vol, t0 + dt + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + dt + len);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t0 + dt); o.stop(t0 + dt + len + 0.05);
+      });
+    } catch {}
+  }
+  function announceClue(c) {
+    chime();
+    const el = $("#clueFlash");
+    el.className = "clue-flash " + c.team;
+    el.innerHTML = `<div class="cf-label">${TEAM_JA[c.team]}チームのヒント</div><div class="cf-word">${esc(c.word)}<span>× ${esc(c.number)}</span></div>`;
+    void el.offsetWidth;             // アニメーションをやり直すため
+    el.classList.add("show");
+  }
+
+  function renderTimer() {
+    const el = $("#timer"), left = timeLeft();
+    const sel = $("#timerSel");
+    if (sel && state && document.activeElement !== sel) sel.value = String(state.timeLimit || 0);
+    if (left === null) { el.classList.add("hidden"); document.body.classList.remove("timeup"); return; }
+    el.classList.remove("hidden");
+    const up = left <= 0, sec = Math.max(0, Math.ceil(left));
+    el.textContent = up ? "時間です" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    el.classList.toggle("timeup", up);
+    document.body.classList.toggle("timeup", up);
+  }
+  setInterval(renderTimer, 250);
 
   function renderClueArea(s, m) {
     const area = $("#clueArea");
@@ -629,6 +744,7 @@
   $("#btnRename").onclick = renameMe;
   $("#btnRules").onclick = () => $("#rulesModal").classList.remove("hidden");
   document.querySelectorAll("[data-close]").forEach((b) => b.onclick = () => b.closest(".modal").classList.add("hidden"));
+  $("#timerSel").onchange = (e) => report(act({ type: "setTimer", seconds: Number(e.target.value) }));
   $("#btnNew").onclick = () => { if (confirm("新しいゲームを始めますか？")) act({ type: "newGame" }); };
   document.querySelectorAll(".join-btn").forEach((b) => b.onclick = () => report(act({ type: "setRole", team: b.dataset.team, role: b.dataset.role, name: myName() })));
   document.querySelectorAll(".view-btn").forEach((b) => b.onclick = () => { localView = b.dataset.view; render(); });
@@ -691,6 +807,9 @@
     },
     guess(x) { return act(typeof x === "number" ? { type: "guess", index: x } : { type: "guess", word: String(x) }); },
     endTurn() { return act({ type: "endTurn" }); },
+    setTimer(seconds) { return act({ type: "setTimer", seconds: Number(seconds) }); },
+    mute(on = true) { localStorage.setItem("cname_mute", on ? "1" : "0"); return on; },
+    timeLeft() { const t = timeLeft(); return t === null ? null : Math.max(0, Math.round(t)); },
     newGame(words) { return act({ type: "newGame", words: words ? splitWords(Array.isArray(words) ? words.join("\n") : words) : undefined }); },
     addDeck(name, words) { return addDeck(name, words); },
     decks() { const d = allDecks(); return { using: usedDeckNames(), all: Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.length])) }; },

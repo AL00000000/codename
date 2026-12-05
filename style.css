@@ -79,10 +79,14 @@ button.big { padding: 13px; font-size: 17px; font-weight: bold; }
   font-weight: bold; padding: 4px; user-select: none; container-type: inline-size;
   color: var(--ink);
   box-shadow: inset 0 0 0 2px #fff8, inset 0 0 0 5px #c8ab7c, 0 4px 8px #0007;
-  transition: transform .1s; word-break: break-all;
+  transition: transform .1s; overflow: hidden;
 }
-.card.clickable { cursor: pointer; }
-.card.clickable:hover { transform: translateY(-3px); }
+/* 回答はカード右上の「選ぶ」ボタンだけ */
+.card .pick { position: absolute; top: 6px; right: 6px; padding: 2px 8px; font-size: 12px; font-weight: bold; z-index: 1;
+  border-radius: 6px; background: #3b3450; color: #fff; line-height: 1.4; box-shadow: 0 2px 0 #0004; text-shadow: none; }
+.card .pick:hover { background: #ffd84a; color: var(--ink); }
+.card .pick:active { transform: translateY(1px); box-shadow: none; }
+.card .pick[hidden] { display: none; }
 .card.k-red.spy { background: linear-gradient(180deg, #f7d9d4, var(--red-light)); box-shadow: inset 0 0 0 2px #fff8, inset 0 0 0 5px var(--red), 0 4px 8px #0007; }
 .card.k-blue.spy { background: linear-gradient(180deg, #dbeafe, var(--blue-light)); box-shadow: inset 0 0 0 2px #fff8, inset 0 0 0 5px var(--blue), 0 4px 8px #0007; }
 .card.k-neutral.spy { box-shadow: inset 0 0 0 2px #fff8, inset 0 0 0 5px var(--neutral-dark), 0 4px 8px #0007; }
@@ -93,8 +97,8 @@ button.big { padding: 13px; font-size: 17px; font-weight: bold; }
 .card.revealed.k-neutral { background: linear-gradient(180deg, #e8d3a8, var(--neutral)); color: #6d5836; text-shadow: none; }
 .card.revealed.k-assassin { background: linear-gradient(180deg, #3a3a42, var(--assassin)); }
 .card.revealed .word { opacity: .9; }
-/* 語の大きさはカードの幅に合わせる（--n は1行に並ぶ文字数。app.js が語の長さから入れる） */
-.card .word { font-size: min(22cqi, calc((100cqi - 6px) / var(--n, 4))); line-height: 1.15; white-space: pre-line; }
+/* ことばは横1行。大きさはカード幅÷文字数（--n。app.js が入れる）、はみ出す語は app.js の fitWords で縮める */
+.card .word { display: inline-block; font-size: min(22cqi, calc((100cqi - 14px) / var(--n, 4))); line-height: 1.15; white-space: nowrap; }
 .card .last { position: absolute; top: 3px; right: 6px; font-size: 11px; }
 .card.hit { animation: pop .35s; }
 @keyframes pop { 50% { transform: scale(1.07); } }
@@ -139,10 +143,58 @@ button.big { padding: 13px; font-size: 17px; font-weight: bold; }
   .layout { padding: 8px; gap: 8px; }
   .board { gap: 5px; }
   .card { aspect-ratio: 1.15; border-radius: 8px; padding: 3px; }
-  .card .word { font-size: min(27cqi, calc((100cqi - 4px) / var(--n, 4))); }
+  .card .word { font-size: min(27cqi, calc((100cqi - 10px) / var(--n, 4))); }
   .topbar { flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; }
   .room-info { order: 3; flex-basis: 100%; }
 }
 
 /* 自分の名前は押すと変えられる */
 .team-panel span.me { cursor: pointer; text-decoration: underline dotted; }
+
+/* PC：ゲーム画面を1画面（スクロールなし）に収める。盤面は残りの高さに合わせて縮む */
+@media (min-width: 901px) {
+  #game { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .topbar { flex: none; padding: 6px 14px; }
+  .layout { flex: 1; min-height: 0; align-items: stretch; padding-bottom: 10px; }
+  .team-panel { min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+  .team-panel .log { flex: 1; min-height: 60px; max-height: none; }
+  .center { min-height: 0; gap: 8px; }
+  .status { flex: none; font-size: 17px; }
+  .board { flex: 1; min-height: 0; grid-template-rows: repeat(5, minmax(0, 1fr)); gap: 7px;
+    /* 横に広い画面ではカードが平たくなりすぎないよう幅を高さに合わせて絞る */
+    width: 100%; max-width: calc((100vh - 190px) * 1.7 + 30px); margin: 0 auto; }
+  .card { aspect-ratio: auto; height: 100%; }
+  .clue-area { flex: none; min-height: 50px; padding: 7px; }
+  .local-view { flex: none; }
+}
+
+/* 制限時間：時間切れでも進行は止めず、残り時間とチーム欄をゆっくり点滅させるだけ */
+.status-row { display: flex; align-items: center; justify-content: center; gap: 12px; flex: none; }
+.timer { color: #fff; font-weight: bold; font-size: 17px; background: #fff1; border-radius: 6px; padding: 1px 10px; font-variant-numeric: tabular-nums; }
+.timer.timeup { color: #ffd84a; animation: softblink 2.4s ease-in-out infinite; }
+body.timeup .team-panel.active { animation: softglow 2.4s ease-in-out infinite; }
+@keyframes softblink { 50% { opacity: .35; } }
+@keyframes softglow { 50% { box-shadow: 0 0 0 4px #ffd84a55; } }
+#timerSel { font: inherit; padding: 5px 6px; border-radius: 8px; border: none; background: #ddd; }
+@media (prefers-reduced-motion: reduce) { .timer.timeup, body.timeup .team-panel.active { animation: none; } }
+
+
+/* ヒントが出た瞬間、画面中央に一瞬大きく出す（クリックの邪魔はしない） */
+.clue-flash { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 30; pointer-events: none;
+  opacity: 0; background: var(--paper); color: var(--ink); border-radius: 18px; padding: 18px 40px; text-align: center;
+  box-shadow: 0 12px 50px #000a; border: 6px solid #999; min-width: 300px; }
+.clue-flash.red { border-color: var(--red); }
+.clue-flash.blue { border-color: var(--blue); }
+.clue-flash.show { animation: clueflash 2.2s ease-out forwards; }
+.cf-label { font-size: 16px; font-weight: bold; color: #6a6258; }
+.clue-flash.red .cf-label { color: var(--red-dark); }
+.clue-flash.blue .cf-label { color: var(--blue-dark); }
+.cf-word { font-size: clamp(32px, 6vw, 64px); font-weight: bold; white-space: nowrap; }
+.cf-word span { font-size: .55em; color: #6a6258; margin-left: 14px; }
+@keyframes clueflash {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.8); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.04); }
+  20% { transform: translate(-50%, -50%) scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+}
