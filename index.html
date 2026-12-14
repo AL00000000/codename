@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>コードネーム</title>
-<link rel="stylesheet" href="style.css?v=20261214b">
+<link rel="stylesheet" href="style.css?v=20261214d">
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 </head>
@@ -19,6 +19,7 @@
     <label>名前 <input id="nameInput" maxlength="12" placeholder="なまえ"></label>
     <div class="lobby-buttons">
       <button id="btnCreate" class="big green">部屋を作る</button>
+      <p class="hint">押すと招待URLが出ます。そのURLを開いた人が同じ部屋に入ります。</p>
       <div class="join-row">
         <input id="joinCode" maxlength="6" placeholder="部屋コード">
         <button id="btnJoin" class="big blue">入る</button>
@@ -95,6 +96,20 @@
   </div>
 </section>
 
+<!-- 招待URL -->
+<div id="inviteModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="inviteTitle">
+  <div class="modal-box">
+    <h2 id="inviteTitle">招待URL</h2>
+    <p>このURLを一緒に遊ぶ人に送ってください。開いた人は全員この部屋に入ります。</p>
+    <input id="inviteUrl" class="invite-url" readonly aria-label="招待URL">
+    <div class="modal-buttons">
+      <button class="gray" data-close>閉じる</button>
+      <button id="inviteShare" class="blue hidden">送る</button>
+      <button id="inviteCopy" class="green">URLをコピー</button>
+    </div>
+  </div>
+</div>
+
 <!-- 注意ダイアログ -->
 <div id="warnModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="warnTitle">
   <div class="modal-box">
@@ -156,9 +171,8 @@
 <div id="clueFlash" class="clue-flash" aria-live="polite"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="words.js?v=20261214b"></script>
+<script src="words.js?v=20261214d"></script>
 <script>window.EXCLUDE_DECKS = ["ポケモン"];</script>
-<script src="gate.js?v=20261214b"></script>
-<script src="app.js?v=20261214b"></script>
+<script src="app.js?v=20261214d"></script>
 </body>
 </html>

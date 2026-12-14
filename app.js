@@ -326,16 +326,14 @@
     if (r.ok) commit();
     return r;
   }
-  function commit() { state.seq++; state.sentAt = Date.now(); state.ver = APP_VER; broadcast(); render(); }
+  function commit() { state.seq++; state.sentAt = Date.now(); state.ver = APP_VER; saveHosted(); broadcast(); render(); }
   function broadcast() { if (mode === "host") conns.forEach((c) => c.open && c.send({ type: "state", state })); }
 
   // ---------- 通信 ----------
   function genCode() { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from({ length: 5 }, () => A[Math.floor(Math.random() * A.length)]).join(""); }
   function myName() { return ($("#nameInput").value.trim() || "名無し").slice(0, 12); }
 
-  // 部屋を作る側だけパスワードを聞く（gate.js）。招待URL・部屋コードで入る人には聞かない
   async function startLocal() {
-    if (!(await window.hostGate())) return;
     mode = "local";
     state = makeGame({});
     enterGame();
@@ -399,16 +397,45 @@
     toast("新しい版を読み込み直しています…");
     setTimeout(() => { location.href = location.pathname + "?r=" + roomCode; }, 900);
   }
+  // 作った部屋の中身をこの端末に残す。読み込み直しても・スマホがページを閉じても、同じURLを開けば同じ部屋が続く
+  const HOSTED = "cname_hosted", HOSTED_MS = 12 * 3600 * 1000;
+  function saveHosted() {
+    if (mode !== "host") return;
+    try { localStorage.setItem(HOSTED, JSON.stringify({ code: roomCode, page: location.pathname, pid: myPid, state, at: Date.now() })); } catch {}
+  }
+  function loadHosted(code) {
+    try {
+      const h = JSON.parse(localStorage.getItem(HOSTED) || "null");
+      return h && h.state && h.code === String(code).trim().toUpperCase() && Date.now() - h.at < HOSTED_MS ? h : null;
+    } catch { return null; }
+  }
+  /** 「この部屋の親」の札を取る。別のタブがまだ親を続けているなら false（そのときは参加者として入る） */
+  async function takeHostLock(code, tries = 1) {
+    if (!navigator.locks) return true;
+    for (let i = 0; i < tries; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 300));
+      const ok = await new Promise((done) => {
+        navigator.locks.request("cname-host-" + code, { ifAvailable: true }, (l) => { done(!!l); return l ? new Promise(() => {}) : undefined; }).catch(() => done(true));
+      });
+      if (ok) return true;
+    }
+    return false;
+  }
   async function startHost(resume) {
-    if (!resume && !(await window.hostGate())) return;
     if (!window.Peer && !window.mqtt) return lobbyMsg("通信ライブラリが読み込めませんでした。「この端末だけで遊ぶ」は使えます。");
     roomCode = resume ? resume.code : genCode();
-    lobbyMsg("部屋を作っています…");
+    lobbyMsg(resume ? "部屋を開き直しています…" : "部屋を作っています…");
+    takeHostLock(roomCode, 5);
     const T = relayTopic(roomCode);
     const ready = () => {
       if (mode === "host") return;
       mode = "host";
-      if (resume) {
+      if (resume && resume.state) {
+        // 自分が作った部屋の続き：盤面も手番もそのまま。ほかの人は、つながり直した時点でオンラインに戻る
+        state = resume.state;
+        Object.values(state.players).forEach((p) => { p.online = false; });
+        state.players[myPid] = { ...(state.players[myPid] || { team: "red", role: "spy" }), name: myName(), online: true };
+      } else if (resume) {
         // 読み込み直す前の参加者（チーム・役割）を残して新しいゲームを始める
         sessionStorage.removeItem(RESUME);
         Object.values(resume.players).forEach((p) => { p.online = false; });
@@ -417,6 +444,8 @@
         state.timeLimit = resume.timeLimit || 0;
       } else state = makeGame({ [myPid]: { name: myName(), team: "red", role: "spy", online: true } });
       enterGame();
+      commit();
+      if (!resume) openInvite();
     };
     // 中継から来た人は pid ごとに1つの「接続」として扱い、最後に声が届いた経路で返す
     const relayConn = (pid, send) => {
@@ -426,28 +455,33 @@
       return c;
     };
     // 直接接続（P2P）と PeerJS 中継
-    if (window.Peer) {
-      peer = new Peer(PEER_PREFIX + roomCode);
-      peer.on("open", () => {
+    const openPeer = () => {
+      const p = peer = new Peer(PEER_PREFIX + roomCode);
+      let listening = null;
+      p.on("open", () => {
         ready();
-        pjsListen(peer, (m, src) => {
+        if (listening === p.socket) return; // つなぎ直しのたびに受け口を増やさない
+        listening = p.socket;
+        pjsListen(p, (m, src) => {
           if (!m || !m.pid) return;
           const pid = String(m.pid);
           if (m.type === "bye") { const c = conns.find((x) => x._relay && x._pid === pid); if (c) dropConn(c); return; }
-          onHostData(relayConn(pid, (x) => pjsSend(peer, src, x)), m);
+          onHostData(relayConn(pid, (x) => pjsSend(p, src, x)), m);
         });
       });
-      peer.on("connection", (c) => {
+      p.on("connection", (c) => {
         conns.push(c);
         c.on("data", (m) => onHostData(c, m));
         c.on("close", () => dropConn(c));
       });
-      peer.on("disconnected", () => { try { peer.reconnect(); } catch {} }); // 仲介サーバーから切れたらつなぎ直す（中継に要る）
-      peer.on("error", (e) => {
+      p.on("disconnected", () => setTimeout(() => { if (!p.destroyed && p.disconnected) try { p.reconnect(); } catch {} }, 1500)); // 仲介サーバーから切れたらつなぎ直す（中継に要る）
+      p.on("error", (e) => {
         // 読み込み直した直後は前の部屋のIDがまだ残っていることがある。少し待って取り直す
-        if (resume && e.type === "unavailable-id" && mode !== "host") { lobbyMsg("部屋を作り直しています…"); setTimeout(() => location.reload(), 2000); return; }
-        if (mode !== "host") lobbyMsg("接続エラー: " + e.type); else console.warn("peer error", e.type); });
-    }
+        if (e.type === "unavailable-id") { setTimeout(() => { try { p.destroy(); } catch {} if (peer === p) openPeer(); }, 2000); return; }
+        if (mode !== "host") lobbyMsg("接続エラー: " + e.type); else console.warn("peer error", e.type);
+      });
+    };
+    if (window.Peer) openPeer();
     // MQTT 中継
     relay = relayConnect({ topic: T + "/host", payload: JSON.stringify({ type: "bye" }), qos: 0, retain: false });
     if (relay) {
@@ -463,10 +497,17 @@
   }
   function dropConn(c) {
     conns = conns.filter((x) => x !== c);
-    if (c._pid && state && state.players[c._pid]) { state.players[c._pid].online = false; commit(); }
+    // つなぎ直した後に古い接続が切れただけなら何もしない
+    if (c._pid && state && state.players[c._pid] && !conns.some((x) => x._pid === c._pid && x.open)) { state.players[c._pid].online = false; commit(); }
   }
   function onHostData(c, m) {
     if (!m || typeof m !== "object") return;
+    if (m.type === "ping") {
+      // 参加者からの定期的な合図。知らない人・切れた扱いの人なら入り直したものとして扱う
+      const p = state.players[String(m.pid)];
+      if (p && p.online && c._pid === String(m.pid)) return c.send({ type: "pong" });
+      m = { ...m, type: "hello" };
+    }
     if (m.type === "hello") {
       c._pid = String(m.pid);
       const p = state.players[c._pid];
@@ -491,9 +532,12 @@
     lobbyMsg("つないでいます…");
     const hostId = PEER_PREFIX + code, T = relayTopic(code);
     let via = null; // "p2p" | "relay"
+    let missed = 0, pongs = false, redials = 0, redialing = false;
     const reached = { mqtt: false, pjs: false };
     const onData = (m, path) => {
       if (!m) return;
+      if (m.type !== "bye") missed = 0;
+      if (m.type === "pong") { pongs = true; return; }
       if (m.type === "state") {
         // 中継では最初に返事が来た経路で送る
         if (via === "relay" && !hostConn) hostConn = path === "pjs" ? { send: (x) => pjsSend(peer, hostId, { ...x, pid: myPid }) } : { send: (x) => relay.publish(T + "/up", JSON.stringify({ ...x, pid: myPid })) };
@@ -516,54 +560,73 @@
         toast("新しい版を読み込み直しています…");
         setTimeout(() => { location.href = location.pathname + "?r=" + code; }, 300);
       } else if (m.type === "error") toast(m.error);
-      else if (m.type === "bye") toast("ホストとの接続が切れました");
+      else if (m.type === "bye") toast("部屋を作った人の画面が閉じました。戻ると自動でつながります");
     };
+    let sayHelloPjs = () => {}, sayHelloMqtt = () => {};
     const useRelay = () => {
       if (via) return;
       via = "relay"; hostConn = null;
       lobbyMsg("中継サーバー経由でつないでいます…");
       // PeerJS 中継（443番）
-      const sayHelloPjs = () => { if (pjsSend(peer, hostId, { type: "hello", pid: myPid, name: myName() })) reached.pjs = true; };
+      sayHelloPjs = () => { if (pjsSend(peer, hostId, { type: "hello", pid: myPid, name: myName() })) reached.pjs = true; };
       if (peer) { if (peer.open) sayHelloPjs(); else peer.on("open", sayHelloPjs); }
       // MQTT 中継
       relay = relayConnect({ topic: T + "/up", payload: JSON.stringify({ type: "bye", pid: myPid }), qos: 0, retain: false });
       if (relay) {
+        sayHelloMqtt = () => { if (relay.connected) relay.publish(T + "/up", JSON.stringify({ type: "hello", pid: myPid, name: myName() })); };
         relay.on("connect", () => {
           reached.mqtt = true; mode = "client";
-          relay.subscribe([T + "/down/" + myPid, T + "/host"], () => relay.publish(T + "/up", JSON.stringify({ type: "hello", pid: myPid, name: myName() })));
+          relay.subscribe([T + "/down/" + myPid, T + "/host"], sayHelloMqtt);
         });
         relay.on("message", (topic, buf) => { let m; try { m = JSON.parse(buf.toString()); } catch { return; } onData(m, "mqtt"); });
       }
       mode = "client";
       setTimeout(() => {
         if (state) return;
-        // 新しい版への読み込み直しの途中なら、ホストが戻るまで何度か入り直す
-        const rj = JSON.parse(sessionStorage.getItem(REJOIN) || "null");
-        if (rj && rj.code === code && rj.n < 6) {
-          sessionStorage.setItem(REJOIN, JSON.stringify({ code, n: rj.n + 1 }));
-          lobbyMsg("部屋を作った人の画面が戻るのを待っています…");
-          return setTimeout(() => location.reload(), 1500);
-        }
         if (!reached.mqtt && !reached.pjs) lobbyMsg("中継サーバーにもつながりませんでした。回線（会社・学校のWi‑Fiなど）が通信を止めている可能性があります。別の回線（スマホのモバイル回線など）で開き直してください。");
-        else lobbyMsg("部屋が見つかりません。部屋を作った人に、ページを開いたままか確認してもらい、だめなら部屋を作った人がページを読み込み直して部屋を作り直し、新しい招待URLを送ってもらってください。");
+        else lobbyMsg("部屋を作った人の画面が開くのを待っています。開いたら自動で入ります（このまま待っていてください）。長く待っても入れないときは、部屋を作った人に招待URLを開き直してもらってください。");
       }, RELAY_WAIT_MS);
+    };
+    // 5秒ごとに親へ合図を送る。返事が3回続けて無ければ切れたとみなし、つながるまで試し続ける
+    setInterval(() => {
+      if (via === "relay") {
+        if (hostConn && pongs && missed >= 3) hostConn = null;
+        if (!hostConn) { sayHelloPjs(); sayHelloMqtt(); return; } // 親がまだ（または今は）いない：呼びかけ直す
+      } else if (via === "p2p") {
+        if (redialing) return;
+        if (pongs && missed >= 3) return redial();
+      } else return;
+      missed++;
+      try { hostConn.send({ type: "ping", pid: myPid, name: myName() }); } catch {}
+    }, 5000);
+    const redial = () => {
+      redialing = true;
+      if (++redials > 3) { redialing = false; via = null; useRelay(); return; } // 直接つながらなければ中継で待つ
+      if (peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch {}
+      dial();
+      setTimeout(() => { if (redialing) redial(); }, 4000);
     };
     if (!window.Peer) return useRelay();
     peer = new Peer();
     const timer = setTimeout(useRelay, P2P_WAIT_MS);
     peer.on("open", () => {
-      pjsListen(peer, (m) => onData(m, "pjs"));
-      if (via) return;
+      if (listening !== peer.socket) { listening = peer.socket; pjsListen(peer, (m) => { if (via === "relay") onData(m, "pjs"); }); }
+      if (!via) dial();
+    });
+    let listening = null;
+    const dial = () => {
       const c = peer.connect(hostId, { reliable: true });
+      if (!c) return;
       c.on("open", () => {
-        if (via) return c.close();
-        via = "p2p"; clearTimeout(timer);
-        hostConn = c; mode = "client";
+        if (via && !redialing) return c.close();
+        via = "p2p"; clearTimeout(timer); redialing = false; redials = 0; missed = 0;
+        const old = hostConn; hostConn = c; mode = "client";
+        if (old) try { old.close(); } catch {}
         c.send({ type: "hello", pid: myPid, name: myName() });
       });
-      c.on("data", (m) => onData(m, "p2p"));
-      c.on("close", () => { if (via === "p2p") toast("ホストとの接続が切れました"); });
-    });
+      c.on("data", (m) => { if (c === hostConn) onData(m, "p2p"); });
+      c.on("close", () => { if (via === "p2p" && c === hostConn && !redialing) { toast("部屋を作った人との接続が切れました。つなぎ直しています…"); redial(); } });
+    };
     peer.on("disconnected", () => { if (via === "relay") { try { peer.reconnect(); } catch {} } });
     // 部屋が見つからない・シグナリング失敗でも、ホストが中継だけで待っている場合があるので中継を試す
     peer.on("error", (e) => { if (!via && e.type !== "peer-unavailable") { clearTimeout(timer); useRelay(); } });
@@ -585,11 +648,26 @@
     $("#btnRename").classList.toggle("hidden", mode === "local");
     if (mode !== "local") {
       const url = location.origin + location.pathname + "?r=" + roomCode;
-      $("#roomInfo").innerHTML = `部屋コード <code>${roomCode}</code> <button id="btnCopyUrl">招待URLをコピー</button>`;
-      $("#btnCopyUrl").onclick = () => { navigator.clipboard.writeText(url); toast("コピーしました"); };
+      $("#roomInfo").innerHTML = `部屋コード <code>${roomCode}</code> <button id="btnCopyUrl">招待URL</button>`;
+      $("#btnCopyUrl").onclick = openInvite;
       history.replaceState(null, "", "?r=" + roomCode);
     } else $("#roomInfo").textContent = "この端末だけで遊んでいます";
     render();
+  }
+
+  /** 招待URLを大きく出す（部屋を作った直後に自動で開く。あとからは上の「招待URL」ボタン） */
+  function openInvite() {
+    const url = location.origin + location.pathname + "?r=" + roomCode;
+    const box = $("#inviteUrl"), copy = $("#inviteCopy"), share = $("#inviteShare");
+    box.value = url; copy.textContent = "URLをコピー";
+    box.onclick = () => box.select();
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(url); copy.textContent = "コピーしました"; }
+      catch { box.select(); copy.textContent = document.execCommand("copy") ? "コピーしました" : "上のURLを長押しでコピーしてください"; }
+    };
+    share.classList.toggle("hidden", !navigator.share);
+    share.onclick = () => navigator.share({ title: document.title, text: "コードネームの部屋に入ってね", url }).catch(() => {});
+    $("#inviteModal").classList.remove("hidden");
   }
 
   /** いまこの画面の人が「出題者として見ているか」 */
@@ -984,7 +1062,14 @@
     $("#nameInput").value = myName();
     startHost(resumeData);
   } else
-  if (qr) {
+  if (qr) (async () => {
+    // 自分が作った部屋のURLなら、参加者ではなく部屋の親として続きを開く（別のタブで開いたままなら参加者として入る）
+    const mine = loadHosted(qr);
+    if (mine && await takeHostLock(mine.code, sessionStorage.getItem(LS.pid) === mine.pid ? 5 : 1)) {
+      myPid = mine.pid; sessionStorage.setItem(LS.pid, myPid);
+      $("#nameInput").value = mine.state.players[myPid]?.name || myName();
+      return startHost(mine);
+    }
     // 招待URLから来た人：ロビーを通さず、そのまま部屋に入る（名前は前回のもの。初めてのときだけ聞く）
     $("#joinCode").value = qr;
     let nm = (localStorage.getItem(LS.name) || "").trim();
@@ -995,7 +1080,7 @@
     back.href = location.pathname; back.className = "invite-back"; back.textContent = "最初の画面に戻る";
     $("#lobbyMsg").after(back);
     startClient(qr);
-  }
+  })();
 
   // ---------- AI から操作するための口 ----------
   window.kotobaSpy = {

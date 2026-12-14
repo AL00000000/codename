@@ -270,3 +270,5 @@ body.timeup .team-panel.active { animation: softglow 2.4s ease-in-out infinite; 
   .top-actions { flex-wrap: wrap; gap: 4px; }
   .top-actions button, #timerSel { white-space: nowrap; padding: 5px 9px; font-size: 12px; height: auto; }
 }
+
+.invite-url { box-sizing: border-box; width: 100%; padding: 12px; font-size: 16px; border-radius: 10px; border: 1px solid #6b6694; background: #12101f; color: #fff; }
