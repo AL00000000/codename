@@ -333,7 +333,9 @@
   function genCode() { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from({ length: 5 }, () => A[Math.floor(Math.random() * A.length)]).join(""); }
   function myName() { return ($("#nameInput").value.trim() || "名無し").slice(0, 12); }
 
-  function startLocal() {
+  // 部屋を作る側だけパスワードを聞く（gate.js）。招待URL・部屋コードで入る人には聞かない
+  async function startLocal() {
+    if (!(await window.hostGate())) return;
     mode = "local";
     state = makeGame({});
     enterGame();
@@ -397,7 +399,8 @@
     toast("新しい版を読み込み直しています…");
     setTimeout(() => { location.href = location.pathname + "?r=" + roomCode; }, 900);
   }
-  function startHost(resume) {
+  async function startHost(resume) {
+    if (!resume && !(await window.hostGate())) return;
     if (!window.Peer && !window.mqtt) return lobbyMsg("通信ライブラリが読み込めませんでした。「この端末だけで遊ぶ」は使えます。");
     roomCode = resume ? resume.code : genCode();
     lobbyMsg("部屋を作っています…");
@@ -973,7 +976,7 @@
   document.querySelectorAll(".view-btn").forEach((b) => b.onclick = () => { localView = b.dataset.view; render(); });
   $("#btnCreate").onclick = () => startHost();
   $("#btnJoin").onclick = () => startClient($("#joinCode").value);
-  $("#btnLocal").onclick = startLocal;
+  $("#btnLocal").onclick = () => startLocal();
   $("#nameInput").value = localStorage.getItem(LS.name) || "";
   const qr = new URLSearchParams(location.search).get("r");
   const resumeData = JSON.parse(sessionStorage.getItem(RESUME) || "null");
@@ -1009,7 +1012,7 @@
         "kotobaSpy.addDeck(name, words) / decks() / setDecks(names)",
       ].join("\n");
     },
-    startLocal() { $("#lobby").classList.contains("hidden") || startLocal(); return this.view(); },
+    async startLocal() { $("#lobby").classList.contains("hidden") || await startLocal(); return this.view(); },
     startHost(name) { if (name) $("#nameInput").value = name; startHost(); return "部屋を作っています。少し待って view() を見てください"; },
     join(code, name) { if (name) $("#nameInput").value = name; startClient(code); return "接続中"; },
     view() {
