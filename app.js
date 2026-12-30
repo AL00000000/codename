@@ -677,8 +677,59 @@
   }
   function me() { return mode === "local" ? { team: state.turn, role: localView } : state.players[myPid] || {}; }
 
+  // ---------- 前のゲームの記録（この端末に残す。遊んだ全員の端末でそれぞれ見られる） ----------
+  const GAMES_LS = "cname_games", GAMES_MAX = 50;
+  const EDITION = location.pathname.includes("pokemon") ? "ポケモンお題" : "一般";
+  let archived = "";
+  function loadGames() { try { return JSON.parse(localStorage.getItem(GAMES_LS) || "[]"); } catch { return []; } }
+  /** ゲームが進むたびに、そのゲームの記録を上書きする（途中で閉じても、そこまでは残る） */
+  function archiveGame(s) {
+    if (!s || !s.words || !s.log || !s.log.some((e) => e.t === "clue" || e.t === "guess")) return;
+    const key = s.words.join("|") + "#" + s.first, sig = key + "/" + s.log.length + "/" + (s.winner || "");
+    if (sig === archived) return;
+    archived = sig;
+    const games = loadGames(), old = games.find((g) => g.key === key), m = mode === "local" ? null : s.players[myPid];
+    const rec = {
+      key, at: old ? old.at : Date.now(), end: Date.now(), edition: EDITION, room: mode === "local" ? "" : roomCode,
+      words: s.words, kinds: s.kinds, revealed: s.revealed, first: s.first, winner: s.winner, log: s.log,
+      me: m ? { team: m.team, role: m.role } : null,
+      players: Object.values(s.players || {}).map((p) => ({ name: p.name, team: p.team, role: p.role })),
+    };
+    const rest = games.filter((g) => g.key !== key);
+    rest.unshift(rec);
+    try { localStorage.setItem(GAMES_LS, JSON.stringify(rest.slice(0, GAMES_MAX))); } catch {}
+  }
+  const ROLE_JA = { spy: "出題者", op: "回答者" };
+  function gameTitle(g) {
+    const d = new Date(g.at), p = (n) => String(n).padStart(2, "0");
+    const when = `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    const res = g.winner ? `${TEAM_JA[g.winner]}の勝ち` : "途中まで";
+    const me = g.me ? `・自分は${TEAM_JA[g.me.team] || ""}${ROLE_JA[g.me.role] || ""}` : "";
+    return `${when}　${g.edition}　${res}${me}`;
+  }
+  function gameDetail(g) {
+    // 選ばれた順番（記録の guess の並び）
+    const order = {};
+    let n = 0;
+    g.log.forEach((e) => { if (e.t === "guess") { const i = g.words.indexOf(e.word); if (i >= 0 && !(i in order)) order[i] = ++n; } });
+    const cards = g.words.map((w, i) => `<div class="pg-card k-${g.kinds[i]}${g.revealed[i] ? " picked" : ""}" title="${KIND_JA[g.kinds[i]]}${g.revealed[i] ? "（選ばれた）" : ""}">${i in order ? `<i>${order[i]}</i>` : ""}${esc(w)}</div>`).join("");
+    const team = (t) => g.players.filter((p) => p.team === t).map((p) => esc(p.name) + (p.role === "spy" ? "（出題者）" : "")).join("、") || "なし";
+    return `<p class="hint">先手：${TEAM_JA[g.first]}　${g.room ? "部屋 " + esc(g.room) : "この端末だけ"}<br>赤：${team("red")}<br>青：${team("blue")}</p>
+      <div class="pg-board">${cards}</div>
+      <p class="hint">色の枠が答え（赤・青・どちらでもない・黒＝暗殺者）。塗りつぶし＝選ばれたカード、数字＝選ばれた順番。</p>
+      <ol class="log pg-log">${g.log.map(logItem).join("")}</ol>`;
+  }
+  function openGames() {
+    const games = loadGames(), box = $("#gamesList");
+    box.innerHTML = games.length ? games.map((g, i) => `<details class="pg"${i === 0 ? " open" : ""}><summary>${esc(gameTitle(g))}</summary>${gameDetail(g)}</details>`).join("")
+      : `<p class="hint">まだ記録がありません。この端末で遊んだゲームが、終わったあと（途中で終わったものも）ここに残ります。</p>`;
+    $("#gamesClear").classList.toggle("hidden", !games.length);
+    $("#gamesModal").classList.remove("hidden");
+  }
+
   function render() {
     if (!state) return;
+    archiveGame(state);
     const s = state, spy = iAmSpy() || !!s.winner, m = me();
     // カード
     const board = $("#board");
@@ -1018,6 +1069,9 @@
     report(act({ type: "rename", name }));
   }
   $("#btnRename").onclick = renameMe;
+  $("#btnGames").onclick = openGames;
+  $("#btnGamesLobby").onclick = openGames;
+  $("#gamesClear").onclick = () => { if (confirm("この端末の前のゲームの記録を全部消しますか？")) { localStorage.removeItem(GAMES_LS); archived = ""; openGames(); } };
   $("#btnRules").onclick = () => $("#rulesModal").classList.remove("hidden");
   document.querySelectorAll("[data-close]").forEach((b) => b.onclick = () => b.closest(".modal").classList.add("hidden"));
   $("#timerSel").onchange = (e) => report(act({ type: "setTimer", seconds: Number(e.target.value) }));
